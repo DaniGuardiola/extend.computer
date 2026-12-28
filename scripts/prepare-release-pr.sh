@@ -11,7 +11,8 @@ git switch -C "$branch"
 npm run release:version
 version=$(node -p "require('./desktop/package.json').version")
 git add .changeset desktop/CHANGELOG.md desktop/package.json package-lock.json \
-  engine/Cargo.toml Cargo.lock desktop/src-tauri/Cargo.toml desktop/src-tauri/Cargo.lock desktop/src-tauri/tauri.conf.json
+  engine/Cargo.toml Cargo.lock desktop/src-tauri/Cargo.toml desktop/src-tauri/Cargo.lock desktop/src-tauri/tauri.conf.json \
+  native/linux/Cargo.toml native/linux/Cargo.lock native/windows/Cargo.toml native/windows/Cargo.lock
 git commit -m "Prepare extend.computer $version release"
 git push --force-with-lease origin "HEAD:$branch"
 body=$(mktemp)

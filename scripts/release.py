@@ -13,6 +13,9 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
 DESKTOP = ROOT / 'desktop'
+# Every directory whose manifest or lockfile carries the app's version.
+MANIFESTS = ('engine', 'desktop/src-tauri', 'native/linux', 'native/windows')
+WORKSPACES = ('.', 'desktop/src-tauri', 'native/linux', 'native/windows')
 CHANNELS = ('stable', 'beta', 'alpha', 'canary')
 SPARKLE = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
 ET.register_namespace('sparkle', SPARKLE)
@@ -34,7 +37,8 @@ def pending_changesets():
 
 def sync(check=False):
     expected = version()
-    for path in (ROOT / 'engine/Cargo.toml', DESKTOP / 'src-tauri/Cargo.toml'):
+    for directory in MANIFESTS:
+        path = ROOT / directory / 'Cargo.toml'
         original = path.read_text()
         updated, count = re.subn(r'(?m)^version = "[^"]+"$', f'version = "{expected}"', original, count=1)
         assert count == 1
@@ -43,10 +47,11 @@ def sync(check=False):
         if not check:
             path.write_text(updated)
     if check:
-        for lock_path in (ROOT / 'Cargo.lock', DESKTOP / 'src-tauri/Cargo.lock'):
+        for directory in WORKSPACES:
+            lock_path = ROOT / directory / 'Cargo.lock'
             packages = tomllib.loads(lock_path.read_text())['package']
             for package in packages:
-                if package['name'] in ('extend-computer-agent', 'extend-computer-desktop'):
+                if package['name'].startswith('extend-computer-'):
                     assert package['version'] == expected, f'Rust lockfile version mismatch: {lock_path}'
     path = DESKTOP / 'src-tauri/tauri.conf.json'
     data = json.loads(path.read_text())
@@ -59,8 +64,8 @@ def sync(check=False):
         data['version'] = expected
         path.write_text(json.dumps(data, indent=2) + '\n')
         # Refresh only lockfile metadata; no dependency upgrades.
-        subprocess.run(['cargo', 'metadata', '--offline', '--format-version', '1'], cwd=ROOT, stdout=subprocess.DEVNULL, check=True)
-        subprocess.run(['cargo', 'metadata', '--offline', '--format-version', '1'], cwd=DESKTOP / 'src-tauri', stdout=subprocess.DEVNULL, check=True)
+        for directory in WORKSPACES:
+            subprocess.run(['cargo', 'metadata', '--offline', '--format-version', '1'], cwd=ROOT / directory, stdout=subprocess.DEVNULL, check=True)
         subprocess.run(['npm', 'install', '--package-lock-only', '--ignore-scripts', '--offline'], cwd=ROOT, check=True)
 
 def notes():
