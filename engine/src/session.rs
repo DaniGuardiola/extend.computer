@@ -249,6 +249,8 @@ pub trait CursorSink {
     }
     /// The peer's own physical link for this connection, once authenticated.
     fn peer_link(&mut self, _link: Option<crate::link::Link>) {}
+    /// What the peer says it is, if it did. Comes before `start_control`.
+    fn peer_device_info(&mut self, _info: Option<&crate::device_info::DeviceInfo>) {}
     /// Whether the adapter can press right-hand modifier keys.
     fn supports_modifier_sides(&self) -> bool {
         false
@@ -391,6 +393,7 @@ fn serve_connection_pinned_inner(
         expected,
     )?;
     cursor.peer_link(channel.remote_link());
+    cursor.peer_device_info(channel.remote_device_info());
     if hello[8] == b'U' {
         // An authenticated identity can remove only its own record, never a
         // caller-supplied fingerprint. Unknown peers are idempotent no-ops.

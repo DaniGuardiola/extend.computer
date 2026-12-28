@@ -7,10 +7,12 @@ use crate::paths;
 use anyhow::{bail, ensure, Result};
 use extend_computer_agent::{
     cursor::NativeSink,
+    device_info::DeviceInfo,
     input::{InputEvent, ShortcutPolicy},
     local_network::bind_stream_to_local_interface,
     session::{serve_connection_with_verification, CursorSink, Decision, DisplaySize},
 };
+use extend_computer_linux_input::SCROLL_NOTCHES;
 use std::{
     fs,
     net::{SocketAddr, TcpStream},
@@ -40,24 +42,25 @@ pub(super) fn serve(service: &Arc<Service>, socket: TcpStream, from: SocketAddr)
             next_access_check: Instant::now(),
             access_lost: None,
         };
+        let (window, mut permission) = service.pairing_window(mode).unzip();
         let served = serve_connection_with_verification(
             socket,
             &service.identity,
             &service.state.trust,
-            &mut service.pairing_window(mode),
-            |peer, _| match service.ask(ticket.id, &peer_socket, peer, None) {
+            &mut permission,
+            |peer, _| match service.ask(ticket.id, window, &peer_socket, peer, None) {
                 true => Decision::Remember,
                 false => Decision::Deny,
             },
             &mut sink,
-            |peer, symbols| service.ask(ticket.id, &peer_socket, peer, Some(*symbols)),
+            |peer, symbols| service.ask(ticket.id, window, &peer_socket, peer, Some(*symbols)),
         );
         // Strangers can cause failures at will, so only those of a device that
         // got as far as controlling this computer are worth a line.
         if let (Some(name), Err(error)) = (&sink.controlled_by, &served) {
             eprintln!("The connection to {name} ended: {error:#}");
         }
-        service.finish_pairing(ticket.id, &peer_socket, mode, &served);
+        service.finish_pairing(ticket.id, window, &peer_socket, mode, &served);
     });
 }
 
@@ -127,6 +130,9 @@ impl CursorSink for Sink<'_> {
     fn supports_modifier_sides(&self) -> bool {
         self.input.supports_modifier_sides()
     }
+    fn peer_device_info(&mut self, info: Option<&DeviceInfo>) {
+        self.input.set_arguments(helper_arguments(info));
+    }
     fn device_name(&self) -> Option<String> {
         Some(self.service.state.name())
     }
@@ -190,6 +196,13 @@ impl CursorSink for Sink<'_> {
             }
         }
     }
+}
+
+/// Windows sends parts of a wheel notch where others send pixels.
+pub(super) fn helper_arguments(info: Option<&DeviceInfo>) -> Vec<String> {
+    let notches = info.is_some_and(|info| info.platform == "windows");
+    let argument = notches.then(|| SCROLL_NOTCHES.to_owned());
+    argument.into_iter().collect()
 }
 
 /// Whether this user's session is the active one at the computer itself. Yes if

@@ -3,6 +3,7 @@
 use super::*;
 use crate::ipc::{Reply, Request};
 use extend_computer_agent::{
+    device_info::DeviceInfo,
     error::EngineError,
     input::InputEvent,
     session::{
@@ -28,7 +29,7 @@ fn helper_script() -> &'static Path {
         let path = tempfile::tempdir().unwrap().keep().join("helper");
         let script = r#"#!/bin/sh
 events="$(dirname "$0")/events"
-echo "START $1" >> "$events"
+echo "START $*" >> "$events"
 echo 'READY 1280 800 input-text-v1 input-shortcuts-control-v1'
 while IFS= read -r line; do echo "$line" >> "$events"; echo OK; done
 echo END >> "$events"
@@ -468,13 +469,56 @@ fn symbols_never_appear_while_a_code_is_expected() {
 }
 
 #[test]
+fn a_device_let_in_by_a_closed_window_cannot_ask_in_the_next() {
+    let receiver = Receiver::start();
+    let service = &receiver.service;
+    let socket = receiver.connect();
+    let window = receiver.open_pairing();
+    let (old, _) = service.pairing_window(pairing::Mode::Visual).unwrap();
+    drop(window);
+    wait(|| service.inner.lock().unwrap().pairing.is_none());
+    for code in [true, false] {
+        let mut window = receiver.open_window(code);
+        if code {
+            window.code();
+        }
+        assert!(!service.ask(99, Some(old), &socket, "stranger", Some([0; 8])));
+        // Nor does its end count as this window's.
+        service.finish_pairing(99, Some(old), &socket, pairing::Mode::Code, &Ok(()));
+        let inner = service.inner.lock().unwrap();
+        assert!(inner.pairing.as_ref().unwrap().free());
+        drop(inner);
+        let stream = &window.stream;
+        stream
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        assert!(ipc::receive::<Reply>(&mut window.replies).is_err());
+        drop(window);
+        wait(|| service.inner.lock().unwrap().pairing.is_none());
+    }
+}
+
+#[test]
+fn the_helper_is_told_how_the_sender_scrolls() {
+    let arguments = |platform: &str| {
+        incoming::helper_arguments(Some(&DeviceInfo {
+            platform: platform.into(),
+            kind: Default::default(),
+        }))
+    };
+    assert_eq!(arguments("windows"), ["scroll-notches"]);
+    assert!(arguments("macos").is_empty());
+    assert!(incoming::helper_arguments(None).is_empty());
+}
+
+#[test]
 fn an_expired_code_is_refused_but_a_late_answer_is_not() {
     let receiver = Receiver::start();
     let mut window = receiver.open_window(true);
     window.code();
     // The engine must still accept its window when the last answer can come.
     let service = &receiver.service;
-    let mut claimed = service.pairing_window(pairing::Mode::Code).unwrap();
+    let (_, mut claimed) = service.pairing_window(pairing::Mode::Code).unwrap();
     let (_, end) = claimed.claim().unwrap();
     assert!(end > Instant::now() + Duration::from_secs(120 + 90));
     // The next one is not offered once it is past its end.

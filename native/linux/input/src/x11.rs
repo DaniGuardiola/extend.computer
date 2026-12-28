@@ -256,10 +256,11 @@ impl Gamescope {
         let position = server.connection.query_pointer(self.window)?.reply()?;
         // Read last: a cursor hidden meanwhile may already be parked.
         let visible = server.numbers(server.atoms.GAMESCOPE_CURSOR_VISIBLE_FEEDBACK)?;
+        let (x, y) = (position.win_x.into(), position.win_y.into());
         Ok(if visible.first() == Some(&1) {
-            Cursor::At(position.win_x.into(), position.win_y.into())
+            Cursor::At(x, y)
         } else {
-            Cursor::Hidden
+            Cursor::Hidden(x, y)
         })
     }
 }

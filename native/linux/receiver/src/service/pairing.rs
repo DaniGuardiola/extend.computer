@@ -57,6 +57,9 @@ pub(super) enum Update {
 }
 
 pub(super) struct Pairing {
+    /// Tells this window from earlier ones. A connection that one of those let
+    /// in may only now get to its question, and nobody here expects it.
+    number: u64,
     updates: Sender<Update>,
     /// Pair with a manual code only, or with symbols only. A stranger needs
     /// nothing to reach the symbols, so they must not appear to someone who
@@ -69,7 +72,7 @@ pub(super) struct Pairing {
 
 impl Pairing {
     /// Whether another device may pair or be asked about now.
-    fn free(&self) -> bool {
+    pub(super) fn free(&self) -> bool {
         self.asking.is_none() && self.paused_until.is_none_or(|end| end <= Instant::now())
     }
 
@@ -132,6 +135,7 @@ impl Service {
         );
         inner.pairing_changes += 1;
         inner.pairing = Some(Pairing {
+            number: inner.pairing_changes,
             updates: updates.clone(),
             by_code,
             code: None,
@@ -167,23 +171,27 @@ impl Service {
         false
     }
 
-    /// The engine's permission to pair on one connection.
-    pub(super) fn pairing_window(&self, mode: Mode) -> Option<PairingWindow> {
+    /// The engine's permission to pair on one connection, and the number of the
+    /// window that gave it.
+    pub(super) fn pairing_window(&self, mode: Mode) -> Option<(u64, PairingWindow)> {
         let mut inner = self.inner.lock().unwrap();
         let pairing = inner.pairing.as_mut().filter(|p| p.free())?;
-        match mode {
+        let permission = match mode {
             Mode::Paired => None,
             // The engine wants a window with a code, but ignores the code.
             Mode::Visual => (!pairing.by_code).then(|| PairingWindow::new(LIFETIME)),
             Mode::Code => pairing.take_code(),
-        }
+        }?;
+        Some((pairing.number, permission))
     }
 
-    /// Asks the user about the device on this connection. Without an open
-    /// window, or with another device already waiting, the answer is no.
+    /// Asks the user about the device on this connection. Once the window that
+    /// let it in has closed, or with another device already waiting, the answer
+    /// is no.
     pub(super) fn ask(
         &self,
         connection: u64,
+        window: Option<u64>,
         socket: &TcpStream,
         peer: &str,
         symbols: Option<[u8; 8]>,
@@ -193,7 +201,8 @@ impl Service {
         let known = already_paired.then(|| self.state.peer(peer).label(peer));
         {
             let mut inner = self.inner.lock().unwrap();
-            let Some(pairing) = inner.pairing.as_mut().filter(|p| p.free()) else {
+            let pairing = inner.pairing.as_mut();
+            let Some(pairing) = pairing.filter(|p| p.free() && Some(p.number) == window) else {
                 return false;
             };
             let question = Update::Ask {
@@ -247,13 +256,15 @@ impl Service {
     pub(super) fn finish_pairing(
         &self,
         connection: u64,
+        window: Option<u64>,
         socket: &TcpStream,
         mode: Mode,
         served: &Result<()>,
     ) {
         let asked = {
             let mut inner = self.inner.lock().unwrap();
-            let Some(pairing) = &mut inner.pairing else {
+            let pairing = inner.pairing.as_mut();
+            let Some(pairing) = pairing.filter(|p| Some(p.number) == window) else {
                 return;
             };
             let asked = pairing
@@ -300,7 +311,8 @@ impl Service {
             None => return,
         };
         let inner = self.inner.lock().unwrap();
-        if let Some(pairing) = &inner.pairing {
+        let pairing = inner.pairing.as_ref();
+        if let Some(pairing) = pairing.filter(|p| Some(p.number) == window) {
             let _ = pairing.updates.send(Update::Finished(result));
         }
     }

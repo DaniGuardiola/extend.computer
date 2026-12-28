@@ -10,9 +10,10 @@ pub const ABSOLUTE_MAX: i32 = 65535;
 const HOME: (i32, i32) = (-32768, -32768);
 /// By now the cursor's reported position has caught up with the last motion.
 const SETTLED: Duration = Duration::from_millis(100);
-/// After this long without motion gamescope hides the cursor and parks it in a
-/// corner, where clicks and scrolls then land. A cursor hidden sooner was
-/// hidden by the app, and is still where it was left.
+/// After this long without motion gamescope hides the cursor. To Steam's own
+/// windows it also reports it in the bottom-right corner, where clicks and
+/// scrolls then land. Any other hidden cursor was hidden by the app and is
+/// still where it was left; going home would swing a game's camera.
 const LONG_IDLE: Duration = Duration::from_secs(3);
 
 /// What shows the pointer right now.
@@ -38,7 +39,8 @@ pub struct Focus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cursor {
     At(i32, i32),
-    Hidden,
+    /// The position is what apps are told.
+    Hidden(i32, i32),
 }
 
 pub trait Screens {
@@ -121,10 +123,11 @@ impl Pointer {
     /// so a click, drop or scroll after a pause lands there.
     pub fn unpark(&mut self, now: Instant, screens: &impl Screens) -> Option<Motion> {
         let tracked = self.tracked?;
-        let parked = matches!(screens.current(), Screen::Gamescope(_))
-            && now.saturating_duration_since(tracked.moved) >= LONG_IDLE
-            && screens.cursor() == Some(Cursor::Hidden);
-        if !parked {
+        let Screen::Gamescope(focus) = screens.current() else {
+            return None;
+        };
+        let idle = now.saturating_duration_since(tracked.moved);
+        if idle < LONG_IDLE || !parked(screens.cursor(), focus) {
             return None;
         }
         if self.dragging {
@@ -161,10 +164,15 @@ impl Pointer {
         // A mouse on this computer, or an app, may have moved it meanwhile.
         match screens.cursor() {
             Some(Cursor::At(x, y)) => Some((x, y)),
-            Some(Cursor::Hidden) if idle >= LONG_IDLE && !self.dragging => None,
+            cursor if idle >= LONG_IDLE && !self.dragging && parked(cursor, focus) => None,
             _ => Some(tracked.at),
         }
     }
+}
+
+/// Whether gamescope reports a cursor it hid in the corner of this surface.
+fn parked(cursor: Option<Cursor>, focus: Focus) -> bool {
+    matches!(cursor, Some(Cursor::Hidden(x, y)) if x >= focus.width - 1 && y >= focus.height - 1)
 }
 
 fn pixel(position: f64, last: i32) -> i32 {
@@ -232,7 +240,7 @@ mod tests {
             self.asked.set(self.asked.get() + 1);
             let (x, y) = self.at.get();
             self.answers.get().then_some(if self.hidden.get() {
-                Cursor::Hidden
+                Cursor::Hidden(x, y)
             } else {
                 Cursor::At(x, y)
             })
@@ -298,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_cursor_homes_only_after_a_long_idle() {
+    fn only_a_parked_cursor_homes_after_a_long_idle() {
         let screens = Simulated::new(GAME);
         let mut pointer = Pointer::default();
         let start = Instant::now();
@@ -306,8 +314,16 @@ mod tests {
         // A game hides the cursor: a move home would swing its camera.
         screens.hidden.set(true);
         assert_eq!(screens.play(&mut pointer, (0.6, 0.5), after(start, 500)), 1);
-        // A mouse here moved it before gamescope hid it.
-        screens.at.set((3, 3));
+        // Nor does it go home however long the game's player waits, whether
+        // the next event is a click, a scroll or a move.
+        screens.hidden.set(true);
+        assert_eq!(pointer.unpark(after(start, 9000), &screens), None);
+        assert_eq!(
+            screens.play(&mut pointer, (0.5, 0.5), after(start, 10_000)),
+            1
+        );
+        // Steam is told that it is in the corner.
+        screens.at.set((1279, 799));
         screens.hidden.set(true);
         let later = after(start, 20_000);
         assert_eq!(screens.play(&mut pointer, (0.25, 0.25), later), 2);

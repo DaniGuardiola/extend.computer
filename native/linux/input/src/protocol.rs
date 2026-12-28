@@ -64,7 +64,7 @@ pub fn receive<O: Output, S: Screens>(
             Err(mpsc::RecvTimeoutError::Disconnected) => break Ok(()),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if last.elapsed() > STALL {
-                    if let Err(error) = injector.release_keys() {
+                    if let Err(error) = injector.stall() {
                         break Err(error);
                     }
                 }
@@ -111,7 +111,7 @@ mod tests {
     use crate::{
         inject::{
             tests::{Fixed, Recorder},
-            Device, EV_KEY,
+            Device, ScrollUnit, EV_KEY,
         },
         pointer::Screen,
     };
@@ -121,7 +121,8 @@ mod tests {
     /// Runs a session over these lines; `open` keeps its input from ending.
     fn session(input: &str, open: bool, stop: bool) -> (String, Recorder) {
         let recorder = Recorder::default();
-        let mut injector = Injector::new(recorder.clone(), Fixed(Screen::Desktop));
+        let mut injector =
+            Injector::new(recorder.clone(), Fixed(Screen::Desktop), ScrollUnit::Mixed);
         let (send, receiver) = mpsc::channel();
         for line in input.lines() {
             send.send(line.to_string()).unwrap();
@@ -173,7 +174,8 @@ mod tests {
     #[test]
     fn a_stall_releases_keys_but_not_modifiers() {
         let recorder = Recorder::default();
-        let mut injector = Injector::new(recorder.clone(), Fixed(Screen::Desktop));
+        let mut injector =
+            Injector::new(recorder.clone(), Fixed(Screen::Desktop), ScrollUnit::Mixed);
         let (send, receiver) = mpsc::channel();
         send.send(r#"{"kind":"modifiers","mask":1}"#.into())
             .unwrap();

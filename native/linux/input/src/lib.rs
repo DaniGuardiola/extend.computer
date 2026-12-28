@@ -14,24 +14,28 @@ mod watch;
 #[cfg(target_os = "linux")]
 mod x11;
 
+/// The `inject-control` argument for a sender that scrolls in notches only.
+pub const SCROLL_NOTCHES: &str = "scroll-notches";
+
 /// Runs one helper mode, `inject-control`, on stdin and stdout.
 #[cfg(target_os = "linux")]
-pub fn run(mode: &str) -> anyhow::Result<()> {
-    match mode {
-        "inject-control" => linux::receive(),
-        _ => anyhow::bail!("Unsupported input helper mode: {mode}"),
+pub fn run(arguments: &[&str]) -> anyhow::Result<()> {
+    match arguments {
+        ["inject-control"] => linux::receive(inject::ScrollUnit::Mixed),
+        ["inject-control", SCROLL_NOTCHES] => linux::receive(inject::ScrollUnit::Notches),
+        _ => anyhow::bail!("Unsupported input helper arguments: {arguments:?}"),
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn run(_: &str) -> anyhow::Result<()> {
+pub fn run(_: &[&str]) -> anyhow::Result<()> {
     anyhow::bail!("The Linux input helper only runs on Linux.")
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
     use crate::{
-        inject::{Discard, Injector, Output},
+        inject::{Discard, Injector, Output, ScrollUnit},
         protocol, screen,
         uinput::Devices,
         watch::Watcher,
@@ -57,25 +61,25 @@ mod linux {
     }
 
     /// Injects input from the peer into this computer.
-    pub fn receive() -> Result<()> {
+    pub fn receive(unit: ScrollUnit) -> Result<()> {
         let handler = stop as extern "C" fn(libc::c_int);
         for signal in [libc::SIGTERM, libc::SIGINT] {
             // SAFETY: the handler only stores to an atomic.
             unsafe { libc::signal(signal, handler as libc::sighandler_t) };
         }
         if std::env::var("EXTEND_COMPUTER_INPUT_DRY_RUN").is_ok_and(|v| v == "1") {
-            return serve(Watcher::start(), Discard, true);
+            return serve(Watcher::start(), Discard, unit, true);
         }
         let watcher = Watcher::start();
         let devices = Devices::create()?;
         std::thread::sleep(DEVICE_SETTLE);
-        serve(watcher, devices, false)
+        serve(watcher, devices, unit, false)
     }
 
-    fn serve(watcher: Watcher, output: impl Output, dry_run: bool) -> Result<()> {
+    fn serve(watcher: Watcher, output: impl Output, unit: ScrollUnit, dry_run: bool) -> Result<()> {
         let root = watcher.first_size(SCREEN_TIMEOUT);
         let (width, height) = screen::ready_size(root, screen::connected_panel);
-        let mut injector = Injector::new(output, watcher);
+        let mut injector = Injector::new(output, watcher, unit);
         let input = protocol::lines(BufReader::new(std::io::stdin()));
         let mut out = std::io::stdout();
         let ready = ControlReady {

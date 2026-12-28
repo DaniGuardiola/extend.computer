@@ -65,6 +65,9 @@ fn run(output: &mut impl Write, code: bool, json: bool) -> Result<()> {
                     Reply::Left => (asked, answered) = (None, false),
                     _ => {}
                 }
+                if matches!(reply, Reply::Symbols { .. } | Reply::Confirm { .. }) {
+                    forget_unfinished_line();
+                }
                 if json {
                     writeln!(output, "{}", serde_json::to_string(&reply)?)?;
                 } else {
@@ -98,6 +101,14 @@ fn run(output: &mut impl Write, code: bool, json: bool) -> Result<()> {
             "Pairing needs an answer, but the input was closed."
         );
     }
+}
+
+/// Drops what was typed at a terminal without Enter. It would otherwise become
+/// the start of the answer to a question that wasn't there yet.
+fn forget_unfinished_line() {
+    // SAFETY: this only discards input that nobody has read. It fails, changing
+    // nothing, when the input is not a terminal.
+    unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
 }
 
 fn confirms(line: &str) -> bool {

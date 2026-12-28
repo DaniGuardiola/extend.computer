@@ -27,9 +27,9 @@ pub const BUTTONS: [u16; 3] = [0x110, 0x111, 0x112];
 
 /// High-resolution wheel units in one notch.
 const NOTCH: i32 = 120;
-/// Scrolling arrives as macOS pixels. A wheel notch counts as 10 of them, and a
-/// trackpad sends the pixels its content should move, which takes 60 or more of
-/// them to be worth a notch here.
+/// Scrolling arrives as macOS pixels. A wheel notch counts as 10 of them. An
+/// Apple trackpad sends the pixels its content should move, which takes 60 or
+/// more of them to be worth a notch here.
 const NOTCH_PIXELS: i32 = 10;
 const WHEEL_PER_PIXEL: i32 = NOTCH / NOTCH_PIXELS;
 const TRACKPAD_PER_PIXEL: i32 = NOTCH / 60;
@@ -74,15 +74,29 @@ impl Wheel {
     }
 }
 
+/// What the controlling device sends when it scrolls.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollUnit {
+    /// Notches from a wheel and content pixels from a trackpad.
+    #[default]
+    Mixed,
+    /// Notches and parts of them from every device, as Windows does.
+    Notches,
+}
+
 /// Tells a trackpad from a wheel, which the wire doesn't: only a trackpad sends
 /// anything but whole notches.
 #[derive(Default)]
 struct Gesture {
+    unit: ScrollUnit,
     last: Option<Instant>,
     trackpad: bool,
 }
 impl Gesture {
     fn per_pixel(&mut self, dx: i32, dy: i32, now: Instant) -> i32 {
+        if self.unit == ScrollUnit::Notches {
+            return WHEEL_PER_PIXEL;
+        }
         let continues = self
             .last
             .replace(now)
@@ -105,21 +119,27 @@ pub struct Injector<O: Output, S: Screens> {
     horizontal: Wheel,
     gesture: Gesture,
     keys: BTreeSet<u16>,
+    /// Released because the connection stalled, though maybe still held.
+    stalled: BTreeSet<u16>,
     buttons: BTreeSet<u8>,
     modifiers: u8,
     held_modifier_keys: Vec<u16>,
 }
 
 impl<O: Output, S: Screens> Injector<O, S> {
-    pub fn new(output: O, screens: S) -> Self {
+    pub fn new(output: O, screens: S, unit: ScrollUnit) -> Self {
         Self {
             output,
             screens,
             pointer: Pointer::default(),
             vertical: Wheel::default(),
             horizontal: Wheel::default(),
-            gesture: Gesture::default(),
+            gesture: Gesture {
+                unit,
+                ..Gesture::default()
+            },
             keys: BTreeSet::new(),
+            stalled: BTreeSet::new(),
             buttons: BTreeSet::new(),
             modifiers: 0,
             held_modifier_keys: Vec::new(),
@@ -209,8 +229,10 @@ impl<O: Output, S: Screens> Injector<O, S> {
         let Some(key) = keys::mac_to_key(code) else {
             return Ok(());
         };
-        // Compositors repeat held keys themselves.
-        if repeat || down == self.keys.contains(&key) {
+        // Compositors repeat held keys themselves. A repeat only matters for a
+        // key that a stall released: it is still held after all.
+        let stalled = self.stalled.remove(&key);
+        if (repeat && !stalled) || down == self.keys.contains(&key) {
             return Ok(());
         }
         self.output
@@ -255,8 +277,14 @@ impl<O: Output, S: Screens> Injector<O, S> {
         }
     }
 
-    /// Releases held keys, but not buttons or modifiers.
-    pub fn release_keys(&mut self) -> Result<()> {
+    /// Releases held keys, but not buttons or modifiers, until they are known
+    /// to be held still.
+    pub fn stall(&mut self) -> Result<()> {
+        self.stalled.extend(&self.keys);
+        self.release_keys()
+    }
+
+    fn release_keys(&mut self) -> Result<()> {
         let mut result = Ok(());
         for key in std::mem::take(&mut self.keys) {
             if let Err(error) = self.output.send(Device::Keyboard, &[(EV_KEY, key, 0)]) {
@@ -268,6 +296,7 @@ impl<O: Output, S: Screens> Injector<O, S> {
 
     /// Releases keys, then buttons, then modifiers.
     pub fn release(&mut self) -> Result<()> {
+        self.stalled.clear();
         let mut result = self.release_keys();
         for button in self.buttons.clone() {
             if let Err(error) = self.button(button, false) {
@@ -329,7 +358,8 @@ pub mod tests {
     fn injector(screen: Screen) -> (Injector<Recorder, Fixed>, Sent) {
         let output = Recorder::default();
         let sent = output.0.clone();
-        (Injector::new(output, Fixed(screen)), sent)
+        let injector = Injector::new(output, Fixed(screen), ScrollUnit::Mixed);
+        (injector, sent)
     }
 
     fn mac_key(code: u16, down: bool, repeat: bool) -> InputEvent {
@@ -385,6 +415,31 @@ pub mod tests {
                 (Device::Keyboard, vec![(EV_KEY, 30, 0)]),
             ]
         );
+    }
+
+    #[test]
+    fn a_key_still_held_after_a_stall_is_pressed_again() {
+        let (mut injector, sent) = injector(Screen::Desktop);
+        injector.event(&mac_key(0, true, false)).unwrap();
+        injector.stall().unwrap();
+        for event in [
+            mac_key(0, true, true),
+            mac_key(0, true, true),
+            mac_key(0, false, false),
+        ] {
+            injector.event(&event).unwrap();
+        }
+        let press = |down| (Device::Keyboard, vec![(EV_KEY, 30, down)]);
+        assert_eq!(*sent.borrow(), [press(1), press(0), press(1), press(0)]);
+        // Let go during the stall, or by a release: late repeats do nothing.
+        for end in [mac_key(0, false, false), InputEvent::Release] {
+            sent.borrow_mut().clear();
+            injector.event(&mac_key(0, true, false)).unwrap();
+            injector.stall().unwrap();
+            injector.event(&end).unwrap();
+            injector.event(&mac_key(0, true, true)).unwrap();
+            assert_eq!(*sent.borrow(), [press(1), press(0)]);
+        }
     }
 
     #[test]
@@ -451,6 +506,17 @@ pub mod tests {
         assert_eq!(at(1100, 40), TRACKPAD_PER_PIXEL);
         assert_eq!(at(1500, 10), TRACKPAD_PER_PIXEL);
         assert_eq!(at(2000, 10), WHEEL_PER_PIXEL);
+    }
+
+    #[test]
+    fn parts_of_a_notch_keep_their_size_when_the_sender_counts_notches() {
+        let mut gesture = Gesture {
+            unit: ScrollUnit::Notches,
+            ..Gesture::default()
+        };
+        for dy in [3, 10, -7] {
+            assert_eq!(gesture.per_pixel(0, dy, Instant::now()), WHEEL_PER_PIXEL);
+        }
     }
 
     #[test]

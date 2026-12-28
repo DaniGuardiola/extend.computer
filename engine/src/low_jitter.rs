@@ -82,6 +82,9 @@ impl<S: CursorSink> CursorSink for ManagedCursor<S> {
     fn peer_link(&mut self, link: Option<crate::link::Link>) {
         self.inner.peer_link(link)
     }
+    fn peer_device_info(&mut self, info: Option<&crate::device_info::DeviceInfo>) {
+        self.inner.peer_device_info(info)
+    }
     fn device_name(&self) -> Option<String> {
         self.inner.device_name()
     }

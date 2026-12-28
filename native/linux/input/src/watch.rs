@@ -130,6 +130,6 @@ mod tests {
         }
         assert!(start.elapsed() < Duration::from_millis(500));
         // Answering a question nobody waits for any more does no harm.
-        assert!(asked.recv().unwrap().send(Cursor::Hidden).is_err());
+        assert!(asked.recv().unwrap().send(Cursor::Hidden(0, 0)).is_err());
     }
 }

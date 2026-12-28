@@ -67,8 +67,13 @@ enum Command {
 
 fn main() -> Result<()> {
     // The engine starts its helper as `<path> inject-control`.
-    if std::env::args().nth(1).as_deref() == Some("inject-control") {
-        return extend_computer_linux_input::run("inject-control");
+    let arguments: Vec<_> = std::env::args().skip(1).collect();
+    if arguments
+        .first()
+        .is_some_and(|mode| mode == "inject-control")
+    {
+        let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+        return extend_computer_linux_input::run(&arguments);
     }
     match Cli::parse().command {
         Command::Install => install::install(),
