@@ -4,6 +4,16 @@ use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
+#[cfg(all(
+    unix,
+    any(
+        target_os = "linux",
+        test,
+        all(feature = "dev-identity", debug_assertions)
+    )
+))]
+pub(crate) mod file;
+
 pub struct Identity {
     secret: Zeroizing<[u8; 32]>,
     public: [u8; 32],
@@ -56,60 +66,7 @@ impl Identity {
     /// Explicit debug-only storage. Never reads or exports a Keychain identity.
     #[cfg(all(feature = "dev-identity", debug_assertions, unix))]
     pub fn load_development(root: &std::path::Path) -> Result<Self> {
-        use fs2::FileExt;
-        use std::{
-            fs,
-            io::{Read, Write},
-            os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-        };
-        fs::create_dir_all(root)?;
-        ensure!(
-            !fs::symlink_metadata(root)?.file_type().is_symlink(),
-            "development identity directory must not be a symlink"
-        );
-        fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
-        let path = root.join("development-identity.key");
-        // create_new refuses pre-existing files/symlinks; existing files are
-        // checked again by inode after opening, before any content is read.
-        let (mut file, created) = match fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-        {
-            Ok(file) => (file, true),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let before = fs::symlink_metadata(&path)?;
-                ensure!(
-                    before.is_file() && before.mode() & 0o077 == 0,
-                    "unsafe development identity permissions or file type"
-                );
-                let file = fs::OpenOptions::new().read(true).write(true).open(&path)?;
-                let after = file.metadata()?;
-                ensure!(
-                    before.ino() == after.ino() && before.dev() == after.dev(),
-                    "development identity changed during open"
-                );
-                (file, false)
-            }
-            Err(e) => return Err(e.into()),
-        };
-        file.lock_exclusive()?;
-        let length = file.metadata()?.len();
-        if created {
-            let identity = Self::generate();
-            file.write_all(identity.secret())?;
-            file.sync_all()?;
-            return Ok(identity);
-        }
-        ensure!(
-            length == 32,
-            "invalid development identity; refusing replacement"
-        );
-        let mut bytes = [0; 32];
-        file.read_exact(&mut bytes)?;
-        Ok(Self::from_secret(bytes))
+        file::load(root, "development-identity.key")
     }
 
     /// Load the platform persistent identity adapter.

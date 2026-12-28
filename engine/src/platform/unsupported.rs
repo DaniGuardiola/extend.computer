@@ -4,17 +4,17 @@ use crate::{device_info::DeviceKind, identity::Identity, link::Link};
 use anyhow::Result;
 use std::net::IpAddr;
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(target_os = "linux", windows), allow(dead_code))]
 pub(crate) fn load_identity(_: &str) -> Result<Identity> {
     anyhow::bail!("persistent identity adapter not implemented on this OS")
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(target_os = "linux", windows), allow(dead_code))]
 pub(crate) fn classify_link(_: IpAddr) -> Option<Link> {
     None
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(target_os = "linux", windows), allow(dead_code))]
 pub(crate) fn device_kind() -> Option<DeviceKind> {
     None
 }
@@ -55,8 +55,8 @@ pub mod low_jitter {
     pub fn required_for_peer(_: IpAddr) -> Result<bool> {
         Ok(false)
     }
-    // Windows reports ready through its own adapter.
-    #[cfg_attr(windows, allow(dead_code))]
+    // Linux and Windows report ready through their own adapters.
+    #[cfg_attr(any(target_os = "linux", windows), allow(dead_code))]
     pub fn ready() -> bool {
         false
     }

@@ -25,6 +25,7 @@ import {
   type Snapshot,
 } from "./bridge";
 import { DeviceIcon } from "./DeviceIcon";
+import { receivingHelp } from "./receivingHelp";
 import { hasDesktopToView } from "./remoteDesktop";
 import { TruncatedText } from "./TruncatedText";
 import { Select } from "./Select";
@@ -286,8 +287,7 @@ export function DeviceRow({
                       {status.label}
                     </TooltipAnchor>
                     <Tooltip className="explanation-tooltip">
-                      Open extend.computer on {peer.name} and turn on Allow
-                      connections.
+                      {receivingHelp(peer.name, platform)}
                     </Tooltip>
                   </TooltipProvider>
                 ) : (
