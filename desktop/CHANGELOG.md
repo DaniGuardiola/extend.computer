@@ -1,5 +1,13 @@
 # extend.computer
 
+## 0.4.1
+
+### Patch Changes
+
+- [#23](https://github.com/DaniGuardiola/extend.computer/pull/23) [`3580faf`](https://github.com/DaniGuardiola/extend.computer/commit/3580faf41c465992fc13be35055f44463f72966d) Thanks [@DaniGuardiola](https://github.com/DaniGuardiola)! - When a paired Linux computer is not accepting connections, the app now says how to find out why on that computer.
+
+- [#30](https://github.com/DaniGuardiola/extend.computer/pull/30) [`4630fd1`](https://github.com/DaniGuardiola/extend.computer/commit/4630fd1425156f88bd7412c68fb24f57388d9add) Thanks [@DaniGuardiola](https://github.com/DaniGuardiola)! - Scrolling with a touchpad or a high-resolution wheel on a Windows PC now moves the other device's content all the way. Small movements used to be shortened or ignored.
+
 ## 0.4.0
 
 ### Minor Changes

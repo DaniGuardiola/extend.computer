@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "extend-computer-agent"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "extend-computer-display"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "extend-computer-agent",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "extend-computer-driver-test"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "windows",
@@ -682,7 +682,7 @@ dependencies = [
 
 [[package]]
 name = "extend-computer-input"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "extend-computer-agent",
