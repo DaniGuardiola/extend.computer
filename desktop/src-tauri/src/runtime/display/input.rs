@@ -863,11 +863,27 @@ mod tests {
             .is_err());
         assert!(worker.shared.lock().unwrap().work.is_empty());
     }
-    fn fake_driver(no_ack: bool) -> (tempfile::TempDir, std::path::PathBuf) {
+    /// A shell script, since it must start within the driver's own limit. macOS
+    /// may need seconds to find its Python the first time.
+    fn fake_driver(acknowledges: bool, extra: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("cursor");
-        let body=format!("#!/usr/bin/python3\nimport sys,json\nd=json.loads(sys.argv[2])\nfor key in ['bounds','content']:\n d[key]={{k:int(v) if float(v).is_integer() else v for k,v in d[key].items()}}\nprint('READY '+json.dumps(d),flush=True)\nfor line in sys.stdin:\n v=json.loads(line)\n if {}: continue\n print('APPLIED '+json.dumps({{k:v[k] for k in ['session','epoch','revision','sequence']}}),flush=True)\n",if no_ack {"True"} else {"False"});
+        // Like the Swift helper, it writes whole numbers without a fraction.
+        let body = r#"#!/bin/sh
+target=$(printf '%s' "$2" | sed -E 's/\.0([,}])/\1/g')
+printf 'READY %s%s}\n' "${target%?}" 'EXTRA'
+field() {
+    rest=${line#*"\"$1\":"}
+    printf '"%s":%s' "$1" "${rest%%[,\}]*}"
+}
+while IFS= read -r line; do
+    ACKNOWLEDGES || continue
+    printf 'APPLIED {%s,%s,%s,%s}\n' "$(field session)" "$(field epoch)" "$(field revision)" "$(field sequence)"
+done
+"#
+        .replace("EXTRA", extra)
+        .replace("ACKNOWLEDGES", if acknowledges { "true" } else { "false" });
         std::fs::write(&path, body).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         (temp, path)
@@ -875,14 +891,7 @@ mod tests {
     #[test]
     fn scoped_shortcut_policy_requires_exact_helper_ready_and_rejects_unknown_value() {
         for (policy, valid) in [("command", true), ("meta", false)] {
-            let (_temp, path) = fake_driver(false);
-            let body = std::fs::read_to_string(&path).unwrap().replace(
-                "print('READY '+json.dumps(d),flush=True)",
-                &format!(
-                    "d['shortcut_policy']='{policy}'\nprint('READY '+json.dumps(d),flush=True)"
-                ),
-            );
-            std::fs::write(&path, body).unwrap();
+            let (_temp, path) = fake_driver(true, &format!(r#","shortcut_policy":"{policy}""#));
             let result = Driver::start(&path, Binding::new(1, 3), target());
             assert_eq!(result.is_ok(), valid);
             if let Ok(driver) = result {
@@ -892,7 +901,7 @@ mod tests {
     }
     #[test]
     fn legacy_scoped_helper_never_receives_text() {
-        let (_temp, path) = fake_driver(false);
+        let (_temp, path) = fake_driver(true, "");
         let mut driver = Driver::start(&path, Binding::new(1, 3), target()).unwrap();
         assert!(!driver.text_supported);
         assert_eq!(driver.shortcut_policy, None);
@@ -911,7 +920,7 @@ mod tests {
     }
     #[test]
     fn helper_driver_acknowledges_exact_binding_then_releases_and_exits() {
-        let (_temp, path) = fake_driver(false);
+        let (_temp, path) = fake_driver(true, "");
         let mut driver = Driver::start(&path, Binding::new(1, 3), target()).unwrap();
         driver.apply(4, &PointerCommand::Alive).unwrap();
         assert_eq!(driver.sequence, 4);
@@ -921,7 +930,7 @@ mod tests {
     }
     #[test]
     fn helper_ack_timeout_does_not_leave_a_child_running() {
-        let (_temp, path) = fake_driver(true);
+        let (_temp, path) = fake_driver(false, "");
         let mut driver = Driver::start(&path, Binding::new(1, 3), target()).unwrap();
         let started = Instant::now();
         assert!(driver.apply(1, &PointerCommand::Alive).is_err());
