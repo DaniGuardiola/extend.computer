@@ -58,7 +58,7 @@ On the other device, connect to the Linux computer and move the pointer across t
 
 Keys follow their position on the keyboard, and the Linux computer's keyboard layout decides what they type. If letters come out wrong, set the layout there. Keypad digits move the cursor while Num Lock is off on the Linux computer; the Clear key on a Mac's keypad toggles it.
 
-The receiver asks paired devices every few minutes whether they still know this computer. One that removed the pairing while this computer was off or asleep loses its access then.
+The receiver asks paired devices every few minutes whether they still know this computer. One that removed the pairing while this computer was off or asleep loses its access then. A device that was in control when this computer fell asleep reconnects by itself within seconds of it waking.
 
 The identity and pairings are always in `~/.local/share/extend.computer`, whatever `XDG_DATA_HOME` says, and readable only by you. Don't copy that folder to another computer: the two would share one identity.
 
@@ -73,7 +73,7 @@ The receiver runs but cannot write to `/dev/uinput`. The app may advise you to t
 - Run the commands in Desktop Mode's Konsole, or over ssh.
 - Control continues when you switch between Gaming Mode and Desktop Mode, with a pause of a few seconds while neither is on screen.
 - In Gaming Mode, the first wheel step after a few seconds without moving the pointer may do nothing.
-- A sleeping Deck cannot be reached. Wake it with its power button. A device that was in control reconnects by itself within seconds.
+- A sleeping Deck cannot be reached. Wake it with its power button.
 - SteamOS updates replace the system but keep your home folder, so the receiver stays installed.
 
 ---
