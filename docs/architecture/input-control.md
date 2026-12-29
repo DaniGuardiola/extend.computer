@@ -5,7 +5,7 @@
 Input sharing has two roles: a device supplies input, and another receives that input. The shared engine carries authorized, ordered events; platform adapters capture and apply them.
 
 > [!NOTE]
-> macOS and Windows. Other platforms **not supported yet**.
+> macOS and Windows. Linux support is in development and only receives input, in desktop sessions and in Steam's Gaming Mode. Other platforms **not supported yet**.
 
 The current sender captures input locally and forwards it through the authenticated Rust session. The receiver validates messages and posts events through its native helper. The app and CLI share this engine.
 

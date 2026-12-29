@@ -38,11 +38,15 @@ jobs:
           workspaces: |
             . -> target
             desktop/src-tauri -> target
+            native/linux -> target
+            native/windows -> target
       - run: npm ci
         if: steps.pending.outputs.ready == 'true'
       - run: |
           cargo fetch --locked
           cargo fetch --manifest-path desktop/src-tauri/Cargo.toml --locked
+          cargo fetch --manifest-path native/linux/Cargo.toml --locked
+          cargo fetch --manifest-path native/windows/Cargo.toml --locked
         if: steps.pending.outputs.ready == 'true'
       - name: Create or update the release PR
         if: steps.pending.outputs.ready == 'true'

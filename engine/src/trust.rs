@@ -175,10 +175,46 @@ impl TrustStore {
         lock.lock_exclusive()?;
         let mut records = self.load_records()?;
         edit(&mut records)?;
+        let path = self.root.join("trust.json");
+        let data = serde_json::to_vec_pretty(&records)?;
+        let current = match fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                serde_json::to_vec_pretty(&Records::default())?
+            }
+            current => current?,
+        };
+        // Any device may ask to be unpaired; an unknown one must not cost a
+        // write each time.
+        if data == current {
+            return Ok(());
+        }
         let mut temporary = tempfile::NamedTempFile::new_in(&self.root)?;
-        temporary.write_all(&serde_json::to_vec_pretty(&records)?)?;
+        temporary.write_all(&data)?;
         temporary.as_file().sync_all()?;
-        temporary.persist(self.root.join("trust.json"))?;
+        temporary.persist(path)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_that_change_nothing_write_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.json");
+        let store = TrustStore::open(dir.path()).unwrap();
+        let (known, unknown) = ("a".repeat(64), "b".repeat(64));
+        store.complete_unpair(&unknown).unwrap();
+        assert!(!path.exists());
+        store.remember(&known).unwrap();
+        let modified = || fs::metadata(&path).unwrap().modified().unwrap();
+        let before = modified();
+        store.complete_unpair(&unknown).unwrap();
+        store.remember(&known).unwrap();
+        assert_eq!(modified(), before);
+        store.complete_unpair(&known).unwrap();
+        assert!(store.peer(&known).unwrap().is_none());
     }
 }

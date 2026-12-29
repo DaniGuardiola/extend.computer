@@ -2,25 +2,25 @@
 
 [← Input control](input-control.md) · [Index](../README.md)
 
-The app does capture, encoding and input through two helper executables per platform. Each platform implements the same command-line and stdin/stdout contract, so the Rust side stays platform-neutral.
+The app does capture, encoding and input through two helper executables per platform. Each platform implements the same command-line and stdin/stdout contract, so the Rust side stays platform-neutral. Linux only receives input, so it has no display helper, and its input helper is a library that the receiver runs as a child process of its own executable.
 
-| Helper | macOS | Windows |
-| --- | --- | --- |
-| Input (`ExtendComputerCursor`) | `native/macos/input/` | `native/windows/input/` |
-| Display (`ExtendComputerDisplay`) | `native/macos/display/` | `native/windows/display/` |
+| Helper | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Input (`ExtendComputerCursor`) | `native/macos/input/` | `native/windows/input/` | `native/linux/input/` (only `inject-control`) |
+| Display (`ExtendComputerDisplay`) | `native/macos/display/` | `native/windows/display/` | none |
 
 Every helper exits on stdin EOF and releases anything it holds first: pressed keys and buttons, a virtual display.
 
-[`engine/src/helper/`](../../engine/src/helper/mod.rs) types the contract: `packet.rs` the display framing, `display.rs` the display helper's arguments and messages, `input.rs` the input helper's lines. The desktop runtime and both Windows helpers use it; the Swift helpers implement it by hand. Messages the app writes keep sorted keys, the bytes of the hand-built JSON they replaced, except viewer input state, which keeps its field order.
+[`engine/src/helper/`](../../engine/src/helper/mod.rs) types the contract: `packet.rs` the display framing, `display.rs` the display helper's arguments and messages, `input.rs` the input helper's lines. The desktop runtime, both Windows helpers and the Linux input helper use it; the Swift helpers implement it by hand. Messages the app writes keep sorted keys, the bytes of the hand-built JSON they replaced, except viewer input state, which keeps its field order.
 
-`native/shared/fixtures/` pins the wire: input events and edge-crossing cases, display helper and inject-display messages (`display-helper.json`) and framed packets (`display-packets.json`). The engine, the Windows input helper and the macOS Swift tests (`scripts/macos/test-*.sh`) replay them.
+`native/shared/fixtures/` pins the wire: input events and edge-crossing cases, display helper and inject-display messages (`display-helper.json`) and framed packets (`display-packets.json`). The engine, the Windows and Linux input helpers and the macOS Swift tests (`scripts/macos/test-*.sh`) replay them.
 
 ## Input helper
 
 Spawned by [`engine/src/cursor.rs`](../../engine/src/cursor.rs). A command writes one line and waits for exactly one reply line.
 
 - `status`: prints `listen=<bool> post=<bool>` (permission to capture and to inject input). The app skips fields it does not know.
-- `inject-control`: receives input. Prints `READY <w> <h> [tokens]`, where the size is the main display in logical points. Tokens advertise `input-text-v1` and `input-shortcuts-command-v1` or `input-shortcuts-control-v1`, each at most once. Each stdin line is `ALIVE`, an [`InputEvent`](../../engine/src/input.rs) as JSON, or a normalized `x y` pointer position. The helper replies `OK` only after it has applied the line. On an invalid line, a 2 s silence or a display change, it releases held input and prints `STOP`.
+- `inject-control`: receives input. Prints `READY <w> <h> [tokens]`, where the size is the main display in logical points. Tokens advertise `input-text-v1` and `input-shortcuts-command-v1` or `input-shortcuts-control-v1`, each at most once. Each stdin line is `ALIVE`, an [`InputEvent`](../../engine/src/input.rs) as JSON, or a normalized `x y` pointer position. The helper replies `OK` only after it has applied the line. On an invalid line, a 2 s silence or a display change (not on Linux, below), it releases held input and prints `STOP`.
 - `capture-control-{left,right} <remoteW> <remoteH> <offsetY>`: sends input to the peer. Prints `READY <w> <h>`, then `REMOTE`, normalized `x y` positions on the peer's display, `InputEvent` JSON lines and `LOCAL` as the pointer crosses the shared edge and returns. It finishes with `STOP <reason>`; [`engine/src/control.rs`](../../engine/src/control.rs) lists the reasons. Stdin carries `ALIVE` at least every 2 s, plus `EDGE left|right`. Events the helper injects itself are tagged, so it never captures them.
 - `inject-display <target>` (macOS only): applies a display viewer's input to the captured display, driven by [`runtime/display/input.rs`](../../desktop/src-tauri/src/runtime/display/input.rs).
   - The target is JSON with exactly `session`, `epoch`, `revision` (the input lease), `display_id`, `bounds` and `content` (`{x, y, width, height}`) and `canvas` (`{width, height}`). `bounds` is the captured display in its own coordinates; `content` is where it sits in the encoded `canvas`.
@@ -28,7 +28,16 @@ Spawned by [`engine/src/cursor.rs`](../../engine/src/cursor.rs). A command write
   - Each stdin line, at most 1024 bytes, is `{session, epoch, revision, sequence, event}`. `event` is an `InputEvent`, or `{"kind": "move"}`, `{"kind": "alive"}` or `{"kind": "release"}`; moves, buttons and scrolls also carry `x` and `y` normalized to the canvas. Sequences increase.
   - The helper answers `APPLIED {session, epoch, revision, sequence}` within 400 ms, after applying the line.
 
-Keys travel as macOS virtual key codes, which identify physical positions. Windows translates them to and from scancodes in `native/windows/shared/keys.rs`, which the input helper and the display viewer share. Command maps to the Windows key and Option to Alt.
+Keys travel as macOS virtual key codes, which identify physical positions. Windows translates them to and from scancodes in `native/windows/shared/keys.rs`, which the input helper and the display viewer share. Command maps to the Windows key and Option to Alt. Linux has its own table of evdev key codes, `native/linux/input/src/keys.rs`, which its tests hold against the Windows one; Command is Meta there.
+
+The Linux input helper ([`native/linux/input`](../../native/linux/input/src/lib.rs)) differs from the others in these ways:
+
+- It creates a virtual keyboard and a virtual pointer through `/dev/uinput`, so it works in any session, under any compositor. udev gives the user at the screen access to that device; `extend-receiver status --json` reports in its `uinput` field whether this user has it. It waits 400 ms after creating the devices before `READY`, since a compositor misses events sent before it has opened them. The kernel removes them, and so releases their keys, however the process ends. SIGTERM and SIGINT release and print `STOP` first.
+- It offers `input-shortcuts-control-v1` but not `input-text-v1`: a keyboard device sends keys, not characters. A `text` event is an invalid line. It accepts and drops key repeats, because compositors repeat held keys themselves. After 800 ms without a line it releases held keys, whose own release may be late; a repeat that comes later presses its key again.
+- The pointer sends absolute positions across the whole desktop, all monitors together, except under gamescope, which ignores them. There it moves relatively, one unit per pixel of the focused surface, and keeps track of where the cursor is. It moves to the top-left corner first, a known place, when it starts, when the focused surface or its size changes, and when gamescope, after 3 s without motion, has hidden the cursor and reports it in the bottom-right corner, as it does to Steam's own windows. A cursor hidden anywhere else belongs to a game, whose camera the detour would swing. After 100 ms without motion it reads the cursor's real position from gamescope's Xwayland first, waiting at most 2 ms, since a mouse on this computer or an app may have moved it.
+- Scrolling from Apple devices mixes wheel notches (10 pixels each) with trackpad pixels, so the helper guesses which it gets: a delta that is no whole notch makes the gesture a trackpad's. The receiver starts it as `inject-control scroll-notches` for a Windows sender, which sends notches and parts of them only.
+- A display change, a logout or a switch between a desktop and gamescope does not end the session. A thread checks every 500 ms which compositor answers on its socket in `$XDG_RUNTIME_DIR`; if several do, as with gamescope in a window for one game, the one that has run longest has the screen. While none answers, positions are accepted and dropped, and keys and buttons are still tracked, so nothing stays held.
+- The size in `READY` is that of the session's Xwayland root window (under gamescope, the display with the pointer), else the first connected and enabled screen in `/sys/class/drm`, else 1920x1080. It is divided by its shorter side over 1080, rounded, so a 4K TV counts as 1920x1080. It is sent once and does not follow later changes.
 
 ## Display helper
 

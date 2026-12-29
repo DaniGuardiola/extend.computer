@@ -81,6 +81,7 @@ pub(crate) fn spawn(path: &Path, mode: &str, arguments: &[String]) -> Result<Hel
 }
 pub struct NativeSink {
     path: Option<PathBuf>,
+    arguments: Vec<String>,
     helper: Option<Helper>,
     trace: crate::timing::Trace,
     updates: u64,
@@ -89,10 +90,15 @@ impl NativeSink {
     pub fn new(path: Option<PathBuf>) -> Self {
         Self {
             path,
+            arguments: Vec::new(),
             helper: None,
             trace: crate::timing::Trace::from_env(),
             updates: 0,
         }
+    }
+    /// More arguments for a helper started from now on, after its mode.
+    pub fn set_arguments(&mut self, arguments: Vec<String>) {
+        self.arguments = arguments;
     }
 }
 impl NativeSink {
@@ -128,7 +134,7 @@ impl CursorSink for NativeSink {
         let Some(path) = &self.path else {
             return Ok(false);
         };
-        self.helper = Some(spawn(path, "inject-control", &[])?);
+        self.helper = Some(spawn(path, "inject-control", &self.arguments)?);
         Ok(true)
     }
     fn input(&mut self, event: &crate::input::InputEvent) -> Result<()> {

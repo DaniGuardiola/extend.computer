@@ -1,0 +1,22 @@
+[package]
+name = "extend-computer-receiver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Headless Linux receiver: lets a paired device share its keyboard and mouse with this computer"
+
+[[bin]]
+name = "extend-receiver"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }
+extend-computer-agent.workspace = true
+extend-computer-linux-input = { path = "../input" }
+if-addrs = "0.14"
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"

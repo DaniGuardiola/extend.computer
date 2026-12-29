@@ -90,6 +90,41 @@ class ReleaseTests(unittest.TestCase):
                 with patch.dict(os.environ, {'APPLE_SIGNING_IDENTITY_SHA1':'invalid'}):
                     with self.assertRaises(ValueError): release.config('stable', 10)
 
+    def test_every_workspace_follows_the_app_version(self):
+        manifests = [f'{directory}/Cargo.toml' for directory in release.MANIFESTS]
+        locks = [str(Path(directory) / 'Cargo.lock') for directory in release.WORKSPACES]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in (*manifests, *locks, 'package-lock.json', 'desktop/package.json', 'desktop/CHANGELOG.md', 'desktop/src-tauri/tauri.conf.json'):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(REPO / name, root / name)
+            with patch.object(release, 'ROOT', root), patch.object(release, 'DESKTOP', root / 'desktop'):
+                release.sync(check=True)
+                current = f'version = "{release.version()}"'
+                for name in manifests:
+                    with self.subTest(name):
+                        original = (root / name).read_text()
+                        (root / name).write_text(original.replace(current, 'version = "0.0.1"', 1))
+                        with self.assertRaises(ValueError): release.sync(check=True)
+                        (root / name).write_text(original)
+                for name in locks:
+                    with self.subTest(name):
+                        original = (root / name).read_text()
+                        agent = 'name = "extend-computer-agent"\n'
+                        self.assertIn(agent + current, original)
+                        (root / name).write_text(original.replace(agent + current, agent + 'version = "0.0.1"'))
+                        with self.assertRaises(AssertionError): release.sync(check=True)
+                        (root / name).write_text(original)
+                (root / 'desktop/package.json').write_text(json.dumps({'version': '9.8.7'}))
+                with patch.object(release.subprocess, 'run') as run:
+                    release.sync()
+                for name in manifests:
+                    self.assertIn('version = "9.8.7"', (root / name).read_text())
+                refreshed = {call.kwargs['cwd'] for call in run.call_args_list if call.args[0][0] == 'cargo'}
+                self.assertEqual(refreshed, {(root / name).parent for name in locks})
+        committed = (REPO / 'scripts/prepare-release-pr.sh').read_text().split()
+        for name in (*manifests, *locks): self.assertIn(name, committed)
+
     def test_channel_cannot_cross_publish(self):
         for channel, value in [('stable', '1.0.0'), ('alpha', '1.1.0-alpha.0'), ('beta', '1.1.0-beta.0'), ('canary', '1.1.0-canary.7')]:
             release.validate_channel(channel, value)
