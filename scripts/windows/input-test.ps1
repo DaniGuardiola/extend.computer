@@ -22,6 +22,8 @@ $helper = $null
 if ($Mode -eq 'capture') {
   $exe = Join-Path $Bin ExtendComputerCursor.exe
   if (-not (Test-Path $exe)) { throw "missing $exe; build native/windows first" }
+  # In a UTF-8 console the pipe would start with a byte order mark, which the helper refuses.
+  [Console]::InputEncoding = [Text.Encoding]::ASCII
   $info = New-Object Diagnostics.ProcessStartInfo $exe, 'capture-control-left 1728 1117 0'
   $info.UseShellExecute = $false; $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true; $info.CreateNoWindow = $true
   $helper = [Diagnostics.Process]::Start($info)
