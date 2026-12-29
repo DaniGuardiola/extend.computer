@@ -8,6 +8,8 @@ mod inject;
 #[cfg_attr(not(windows), allow(dead_code))]
 #[path = "../../shared/keys.rs"]
 mod keys;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod wheel;
 
 #[cfg(not(windows))]
 fn main() {

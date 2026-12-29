@@ -6,6 +6,7 @@ use crate::{
     edge::{Layout, Motion, Point, Side},
     inject::{primary, SYNTHETIC},
     keys,
+    wheel::Wheel,
 };
 use anyhow::{bail, Context, Result};
 use extend_computer_agent::{helper::input::ControlReady, input::InputEvent};
@@ -44,6 +45,8 @@ struct State {
     /// Key-ups for keys that were pressed while remote.
     swallow_up: BTreeSet<u16>,
     clicks: Option<(u8, Instant, POINT, u8)>,
+    vertical: Wheel,
+    horizontal: Wheel,
     stop: Option<mpsc::Sender<String>>,
 }
 
@@ -203,14 +206,14 @@ impl State {
         if !self.layout.is_remote() {
             return false;
         }
-        // One 120-unit notch is 10 macOS pixels on the wire.
-        let pixels = (i32::from(delta) / 12).clamp(-4096, 4096);
         let (dx, dy) = if horizontal {
-            (-pixels, 0)
+            (-self.horizontal.pixels(delta), 0)
         } else {
-            (0, pixels)
+            (0, self.vertical.pixels(delta))
         };
-        emit_event(InputEvent::Scroll { dx, dy });
+        if (dx, dy) != (0, 0) {
+            emit_event(InputEvent::Scroll { dx, dy });
+        }
         true
     }
 
@@ -367,6 +370,8 @@ pub fn run(side: Side, args: &[String]) -> Result<()> {
         modifiers: 0,
         swallow_up: BTreeSet::new(),
         clicks: None,
+        vertical: Wheel::default(),
+        horizontal: Wheel::default(),
         stop: Some(stop.clone()),
     });
 
