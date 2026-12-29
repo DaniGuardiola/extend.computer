@@ -70,6 +70,9 @@ struct Tracked {
 #[derive(Default)]
 pub struct Pointer {
     tracked: Option<Tracked>,
+    /// It came to a surface, or back from the corner, and nothing was scrolled
+    /// there since.
+    arrived: bool,
     /// A button is down: going home now would drag what it holds along.
     pub dragging: bool,
 }
@@ -89,6 +92,7 @@ impl Pointer {
             }
             Screen::Desktop => {
                 self.tracked = None;
+                self.arrived = false;
                 Some(Motion::Absolute(
                     pixel(x, ABSOLUTE_MAX),
                     pixel(y, ABSOLUTE_MAX),
@@ -98,6 +102,7 @@ impl Pointer {
                 let mut moves = Vec::new();
                 let at = self.locate(focus, now, screens).unwrap_or_else(|| {
                     moves.push(HOME);
+                    self.arrived = true;
                     (0, 0)
                 });
                 let target = (pixel(x, focus.width - 1), pixel(y, focus.height - 1));
@@ -130,6 +135,7 @@ impl Pointer {
         if idle < LONG_IDLE || !parked(screens.cursor(), focus) {
             return None;
         }
+        self.arrived = true;
         if self.dragging {
             // Parking only tells the app; gamescope's own cursor stays put. Any
             // motion shows it there again, inwards so an edge can't stop it.
@@ -142,6 +148,11 @@ impl Pointer {
             return Some(Motion::Relative(vec![(dx, dy), (-dx, -dy)]));
         }
         self.move_to(tracked.to, now, screens)
+    }
+
+    /// Whether this is the first scroll since the cursor arrived.
+    pub fn first_scroll(&mut self) -> bool {
+        std::mem::take(&mut self.arrived)
     }
 
     /// Where the cursor is on this surface, or none if only homing can tell.
@@ -370,6 +381,35 @@ mod tests {
         pointer.dragging = false;
         screens.screen.set(Screen::Desktop);
         assert_eq!(pointer.unpark(after(start, 9000), &screens), None);
+    }
+
+    #[test]
+    fn only_the_first_scroll_after_arriving_counts_as_first() {
+        let screens = Simulated::new(GAME);
+        let mut pointer = Pointer::default();
+        let start = Instant::now();
+        assert!(!pointer.first_scroll());
+        screens.play(&mut pointer, (0.5, 0.5), start);
+        screens.play(&mut pointer, (0.6, 0.5), after(start, 10));
+        assert!(pointer.first_scroll() && !pointer.first_scroll());
+        screens.play(&mut pointer, (0.5, 0.5), after(start, 500));
+        assert!(!pointer.first_scroll());
+        for dragging in [false, true] {
+            pointer.dragging = dragging;
+            screens.at.set((1279, 799));
+            screens.hidden.set(true);
+            let later = after(start, if dragging { 9000 } else { 4000 });
+            assert!(pointer.unpark(later, &screens).is_some());
+            assert!(pointer.first_scroll());
+        }
+        // Desktops count from the start by themselves.
+        pointer.dragging = false;
+        let other = Focus { window: 8, ..GAME };
+        screens.screen.set(Screen::Gamescope(other));
+        screens.play(&mut pointer, (0.5, 0.5), after(start, 9100));
+        screens.screen.set(Screen::Desktop);
+        pointer.move_to((0.5, 0.5), after(start, 9200), &screens);
+        assert!(!pointer.first_scroll());
     }
 
     #[test]

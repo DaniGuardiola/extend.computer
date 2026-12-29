@@ -72,7 +72,6 @@ The receiver runs but cannot write to `/dev/uinput`. The app may advise you to t
 
 - Run the commands in Desktop Mode's Konsole, or over ssh.
 - Control continues when you switch between Gaming Mode and Desktop Mode, with a pause of a few seconds while neither is on screen.
-- In Gaming Mode, the first wheel step after a few seconds without moving the pointer may do nothing.
 - A sleeping Deck cannot be reached. Wake it with its power button.
 - SteamOS updates replace the system but keep your home folder, so the receiver stays installed.
 
