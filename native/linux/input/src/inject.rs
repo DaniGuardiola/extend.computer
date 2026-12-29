@@ -39,6 +39,14 @@ const GESTURE_GAP: Duration = Duration::from_millis(500);
 /// One evdev event: type, code and value.
 pub type Event = (u16, u16, i32);
 
+/// X11 reports how far each wheel has turned in total, so when the pointer has
+/// just arrived, Steam and other apps take the first turn only as the place to
+/// count from. This one, too small to see, is theirs to lose.
+const FIRST_TURN: [Event; 2] = [
+    (EV_REL, REL_WHEEL_HI_RES, 1),
+    (EV_REL, REL_HWHEEL_HI_RES, 1),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
     Keyboard,
@@ -221,6 +229,9 @@ impl<O: Output, S: Screens> Injector<O, S> {
             return Ok(());
         }
         self.unpark()?;
+        if self.pointer.first_scroll() {
+            self.output.send(Device::Pointer, &FIRST_TURN)?;
+        }
         self.output.send(Device::Pointer, &events)
     }
 
@@ -544,6 +555,24 @@ pub mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_tiny_turn_precedes_the_first_scroll_under_gamescope() {
+        let (mut injector, sent) = injector(Screen::Gamescope(Focus {
+            display: 0,
+            window: 1,
+            width: 101,
+            height: 51,
+        }));
+        injector.move_to(0.5, 1.0).unwrap();
+        sent.borrow_mut().clear();
+        for dy in [0, -10, -10] {
+            injector.event(&InputEvent::Scroll { dx: 0, dy }).unwrap();
+        }
+        let notch = vec![(EV_REL, REL_WHEEL_HI_RES, -120), (EV_REL, REL_WHEEL, -1)];
+        let turns = [FIRST_TURN.to_vec(), notch.clone(), notch];
+        assert_eq!(*sent.borrow(), turns.map(|turn| (Device::Pointer, turn)));
     }
 
     #[test]
