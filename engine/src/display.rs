@@ -3365,7 +3365,9 @@ mod tests {
                     break;
                 }
                 assert!(Instant::now() < deadline, "Encrypted packet link timed out: codec={} sent={} sender_connected={} receiver_connected={} pending={}/{}", codec.name(), sent, sender.connected, receiver.connected, sender.pending_transmit.is_some(), receiver.pending_transmit.is_some());
-                std::thread::sleep(Duration::from_micros(100));
+                // Each round moves one packet. A busy machine can stretch even the
+                // shortest sleep to milliseconds, too long for hundreds of rounds.
+                std::thread::yield_now();
             }
         }
     }
