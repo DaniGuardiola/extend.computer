@@ -83,6 +83,26 @@ pub fn unpair(device: &str) -> Result<()> {
     Ok(())
 }
 
+/// Unpairs every device while the service is stopped, and waits until those that
+/// can be reached know. Best effort: the caller deletes the pairings anyway.
+pub fn unpair_all() -> Result<()> {
+    let state = state()?;
+    let peers = state.peers()?;
+    let identity = Identity::load_persistent("default")?;
+    for id in peers.keys() {
+        state.trust.complete_unpair(id)?;
+    }
+    std::thread::scope(|scope| {
+        for (id, peer) in &peers {
+            if let Some(address) = peer.address {
+                let (identity, state) = (&identity, &state);
+                scope.spawn(move || notify_unpaired(identity, state, id, address));
+            }
+        }
+    });
+    Ok(())
+}
+
 /// The running service reads the name each time it uses it.
 pub fn name(name: Option<String>) -> Result<()> {
     let state = state()?;

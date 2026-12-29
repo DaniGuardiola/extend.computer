@@ -1,6 +1,9 @@
 //! Per-user installation: one file, one systemd user unit, no root. Lingering
 //! keeps the service running without a login and between desktop sessions.
-use crate::{commands::current_status, paths};
+use crate::{
+    commands::{current_status, unpair_all},
+    paths,
+};
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     fs::{self, File, Permissions},
@@ -186,6 +189,10 @@ pub fn uninstall(purge: bool) -> Result<()> {
     }
     let data = paths::data()?;
     if purge {
+        // Otherwise they would keep an entry that can never connect again.
+        if data.exists() {
+            let _ = unpair_all();
+        }
         if removed(&data, fs::remove_dir_all(&data))? {
             println!("Deleted this computer’s identity and pairings.");
         } else {

@@ -52,7 +52,7 @@ On the other device, connect to the Linux computer and move the pointer across t
 | `extend-receiver devices` | Lists the paired devices |
 | `extend-receiver unpair <name or id>` | Removes a device and ends its session |
 | `extend-receiver name [new name]` | Shows or changes the name other devices see |
-| `extend-receiver uninstall` | Removes the receiver; `--purge` also deletes its identity and pairings |
+| `extend-receiver uninstall` | Removes the receiver; `--purge` also unpairs every device and deletes this computer's identity |
 
 `status` and `devices` accept `--json`. The service writes to the journal: `journalctl --user -u extend-receiver`. It never logs what you type.
 
