@@ -589,6 +589,23 @@ fn a_paired_device_controls_and_reconnects() {
 }
 
 #[test]
+fn after_a_sleep_the_device_can_take_control_again_at_once() {
+    let receiver = Receiver::start();
+    let mac = Mac::paired_with(&receiver);
+    // The device is gone, but nothing told the receiver.
+    let _stale = mac.control(&receiver).unwrap();
+    assert!(mac.control(&receiver).is_err());
+    receiver.service.end_stale_session();
+    assert!(receiver.status().session.is_none());
+    assert!(receiver.events().ends_with("END\n"));
+    let client = mac.control(&receiver).unwrap();
+    client.close().unwrap();
+    // Without a session there is nothing to end.
+    wait(|| receiver.status().session.is_none());
+    receiver.service.end_stale_session();
+}
+
+#[test]
 fn strangers_get_neither_control_nor_metadata() {
     let receiver = Receiver::start();
     let mac = Mac::new();

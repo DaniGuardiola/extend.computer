@@ -7,6 +7,7 @@ mod pairing;
 mod peers;
 mod presence;
 mod signals;
+mod suspend;
 #[cfg(test)]
 mod tests;
 
@@ -35,6 +36,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use suspend::Suspend;
 
 /// Control, pairing, unpairing and names. Peers assume these ports.
 pub const CONTROL_PORT: u16 = 48177;
@@ -205,10 +207,14 @@ impl Server {
         let service = self.service.clone();
         let mut adverts = Adverts::new(service.control_port, self.presence_port);
         let mut next_peer_check = Instant::now();
+        let mut suspend = Suspend::new();
         while !service.stopping() {
             self.wait()?;
             if self.stop_requested() {
                 break;
+            }
+            if suspend.was_long() {
+                service.end_stale_session();
             }
             // One connection per port and round keeps a flood on one port from
             // delaying the others.
@@ -446,6 +452,29 @@ impl Service {
             connection.deadline = Some(Instant::now() + ENDING_LIMIT);
         }
         true
+    }
+
+    /// The controlling device gave up while this computer slept, but its
+    /// goodbye was lost, and the engine would wait 10 s more for it. Returns
+    /// once the session is over, since the device's next connection may be
+    /// waiting already and is refused while there is one.
+    fn end_stale_session(&self) {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            {
+                let inner = self.inner.lock().unwrap();
+                let Some(session) = &inner.session else {
+                    return;
+                };
+                if let Some(connection) = inner.connections.get(&session.connection) {
+                    let _ = connection.socket.shutdown(Shutdown::Both);
+                }
+            }
+            if Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
